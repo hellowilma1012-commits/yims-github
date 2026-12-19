@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="id"><head><base target="_top"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>YIMS - Yotta Inventory Management System</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<?!= include('Style'); ?></head><body>
+<div id="ld"><div class="spn"></div></div><div id="toasts"></div>
+
+<div id="auth" style="display:none"><div class="ab">
+<img class="lg" alt="Logo Yotta">
+<h1>YIMS</h1><p class="mu">Yotta Inventory Management System</p>
+<div class="tabs"><span class="on" onclick="atab(0)">Masuk</span><span onclick="atab(1)">Daftar</span></div><div id="af"></div></div></div>
+
+<div id="app" style="display:none">
+<aside><div class="brand"><img class="lg" alt="Logo Yotta">
+<div><b>YIMS</b><small>Yotta Inventory<br>Management System</small></div></div>
+<div class="navs" id="nav"></div>
+<div class="usr"><div id="who"></div><button class="btn g w" onclick="logout()">🚪 Keluar</button></div></aside>
+<main id="main"></main><nav class="bnav" id="bnav"></nav></div>
+
+<?!= include('Script'); ?></body></html>
