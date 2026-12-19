@@ -13,7 +13,7 @@ aside{width:260px;background:linear-gradient(180deg,var(--d),#12301a);color:#fff
 .nv .ic{font-size:19px;transition:.3s}.nv:hover .ic,.nv.on .ic{transform:scale(1.25) rotate(-8deg)}
 .usr{border-top:1px solid rgba(255,255,255,.15);padding-top:12px;font-size:13px}.usr .btn{margin-top:8px}
 main{flex:1;padding:18px;min-width:0}
-.pg{animation:fd .35s ease}@keyframes fd{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.pg{animation:fd .12s ease}@keyframes fd{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
 .hd{display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;margin-bottom:14px}
 h2{margin:0;color:var(--d)}h3{margin-top:0;color:var(--d)}h4{margin:14px 0 8px;color:var(--d)}
 .clk{color:var(--p);font-weight:600;margin-top:4px}
@@ -109,4 +109,9 @@ table.rs thead{display:none}table.rs,.rs tbody,.rs tr,.rs td{display:block;width
 .rs td:last-child{border-bottom:0}.rs td:before{content:attr(data-l);font-weight:700;color:var(--d);font-size:12px;text-align:left;flex-shrink:0;max-width:45%}.rs td:empty{display:none}.rs td input.q{width:110px}
 .cd{padding:12px}.srow{padding:10px 12px}
 }
+#tp{position:fixed;top:0;left:0;height:3px;width:0;background:linear-gradient(90deg,var(--p),var(--p2));z-index:130;opacity:0;transition:width .5s,opacity .3s}#tp.on{opacity:1;width:80%}
+.skl{height:72px;border-radius:14px;background:linear-gradient(90deg,#e9eee2 25%,#f6f9f1 50%,#e9eee2 75%);background-size:200% 100%;animation:shm 1.1s infinite;margin-bottom:10px}@keyframes shm{to{background-position:-200% 0}}
+.ses{background:#fff;border-radius:16px;padding:14px;margin-bottom:10px;box-shadow:0 2px 10px rgba(20,30,60,.06);cursor:pointer;border-left:6px solid var(--p);transition:.2s}.ses:hover{transform:translateX(4px)}.ses.cl{border-left-color:var(--mu);background:#f8f9fa}
+.sh{display:flex;gap:8px;justify-content:space-between;align-items:flex-start}.sh b{color:var(--d);word-break:break-word}.sm2{font-size:12px;color:var(--mu);margin:6px 0 8px}.ia.er{color:var(--er);border-color:#ffc9c9}
+.bkbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:8px}.bkbar .bk{margin:0;min-height:44px}.bkact{display:flex;gap:8px;flex-wrap:wrap}.bkact .ib{padding:6px 10px}
 </style>
