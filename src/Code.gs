@@ -5,14 +5,16 @@ const SH = {
   Users:['Email','Nama','Hash','Salt','Role','Status','Dibuat'],
   Produk:['SKU','Nama','Unit','Min'],
   Stok:['ID','SKU','Nama','Unit','Qty','Zona','Bin','Exp'],
-  Masuk:['ID','Tanggal','Supplier','Driver','SKU','Nama','Unit','Qty','Exp','Zona','Bin','Oleh'],
+  Masuk:['ID','Tanggal','Supplier','Driver','SKU','Nama','Unit','Qty','Exp','Zona','Bin','Oleh','Status','TerimaOleh','TerimaWaktu'],
   Picking:['ID','Toko','NoTransfer','Tanggal','Status','Dibuat','Oleh','Selesai'],
   PickItem:['ID','PickID','SKU','Nama','Unit','QtyOrder','QtyPick','QtyCek','CekStatus','PickOk'],
   Riwayat:['Waktu','Tipe','SKU','Nama','Qty','Ref','Oleh'],
-  Opname:['StokID','Aktual','Alasan','Waktu','Oleh','Status','VerOleh','VerWaktu'],
-  OpnameLog:['ID','Waktu','Oleh','SKU','Nama','Zona','Bin','QtyLama','QtyBaru','Selisih','Alasan'],
+  Opname:['StokID','Aktual','Alasan','Waktu','Oleh','Status','VerOleh','VerWaktu','BatchID'],
+  OpnameBatch:['ID','Judul','Jenis','Waktu','Oleh','Status'],
+  OpnameLog:['ID','Waktu','Oleh','SKU','Nama','Zona','Bin','QtyLama','QtyBaru','Selisih','Alasan','Batch'],
   Scrap:['ID','Tanggal','SKU','Nama','Unit','Qty','Zona','Bin','Keterangan','Foto','Status','Oleh']
 };
+const STOK_MIN_ = 50;  // stok menipis jika total stok SKU kurang dari nilai ini
 const N_ = v => { const n = parseFloat(v); return isNaN(n) ? 0 : n; };
 const id_ = () => Utilities.getUuid().slice(0, 8);
 const fmt_ = ms => Utilities.formatDate(new Date(ms), TZ_, 'yyyy-MM-dd');
@@ -34,7 +36,7 @@ function include(nama) {
 /* ---------- Helper Sheet ---------- */
 function ensure_() {
   const c = CacheService.getScriptCache();
-  if (c.get('ok3')) return;
+  if (c.get('ok5')) return;
   Object.keys(SH).forEach(n => {
     let s = SS_.getSheetByName(n);
     if (!s) {
@@ -45,13 +47,18 @@ function ensure_() {
     }
   });
   Object.keys(SH).forEach(n => SS_.getSheetByName(n).getRange(1, 1, 1, SH[n].length).setValues([SH[n]]));
-  c.put('ok3', '1', 3600);
+  c.put('ok5', '1', 3600);
 }
 function dt_(d) {
   const h = d.getHours() + d.getMinutes() + d.getSeconds();
   return Utilities.formatDate(d, TZ_, h ? 'yyyy-MM-dd HH:mm:ss' : 'yyyy-MM-dd');
 }
+const MEM_ = {};  // cache baca per-eksekusi (otomatis dibuang saat ada tulis)
 function rd_(n) {
+  if (!MEM_[n]) MEM_[n] = rdRaw_(n);
+  return MEM_[n].slice();
+}
+function rdRaw_(n) {
   const v = SS_.getSheetByName(n).getDataRange().getValues(), h = SH[n], o = [];
   for (let i = 1; i < v.length; i++) {
     if (v[i].join('') === '') continue;
@@ -61,12 +68,20 @@ function rd_(n) {
   }
   return o;
 }
-function ap_(n, o) { SS_.getSheetByName(n).appendRow(SH[n].map(k => o[k] === undefined ? '' : o[k])); }
+function apMany_(n, arr) {
+  if (!arr.length) return;
+  const s = SS_.getSheetByName(n), rows = arr.map(o => SH[n].map(k => o[k] === undefined ? '' : o[k]));
+  if (s.getLastRow() + rows.length > s.getMaxRows()) s.insertRowsAfter(s.getMaxRows(), rows.length + 100);
+  s.getRange(s.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
+  delete MEM_[n];
+}
+function ap_(n, o) { SS_.getSheetByName(n).appendRow(SH[n].map(k => o[k] === undefined ? '' : o[k])); delete MEM_[n]; }
 function up_(n, r, o) {
   const s = SS_.getSheetByName(n);
   SH[n].forEach((k, j) => { if (o[k] !== undefined) s.getRange(r, j + 1).setValue(o[k]); });
+  delete MEM_[n];
 }
-function del_(n, r) { SS_.getSheetByName(n).deleteRow(r); }
+function del_(n, r) { SS_.getSheetByName(n).deleteRow(r); delete MEM_[n]; }
 function log_(tipe, sku, nama, qty, ref, u) {
   ap_('Riwayat', { Waktu: now_(), Tipe: tipe, SKU: sku, Nama: nama, Qty: qty, Ref: ref, Oleh: u.nama });
 }
@@ -100,14 +115,19 @@ function login_(p) {
   if (u.Status == 'Menunggu') throw new Error('Akun Anda Masih Menunggu Persetujuan Admin');
   if (u.Status != 'Aktif') throw new Error('Akun Anda Ditolak Atau Nonaktif. Hubungi Admin');
   const t = Utilities.getUuid();
-  CacheService.getScriptCache().put('t_' + t, JSON.stringify({ email: u.Email }), 21600);
+  const ch = CacheService.getScriptCache();
+  ch.put('t_' + t, JSON.stringify({ email: u.Email, nama: u.Nama, role: u.Role, v: ch.get('uv') || '0' }), 21600);
   return { token: t, user: { email: u.Email, nama: u.Nama, role: u.Role } };
 }
+function bumpUv_() { CacheService.getScriptCache().put('uv', String(Date.now()), 21600); }
 function auth_(tok) {
-  const c = tok && CacheService.getScriptCache().get('t_' + tok);
+  const ch = CacheService.getScriptCache(), c = tok && ch.get('t_' + tok);
   if (!c) throw new Error('AUTH');
-  const e = JSON.parse(c).email, u = rd_('Users').find(x => x.Email == e);
+  const t = JSON.parse(c), uv = ch.get('uv') || '0';
+  if (t.v === uv && t.role) return { email: t.email, nama: t.nama, role: t.role };  // cepat: tanpa baca sheet
+  const u = rd_('Users').find(x => x.Email == t.email);
   if (!u || u.Status != 'Aktif') throw new Error('AUTH');
+  ch.put('t_' + tok, JSON.stringify({ email: u.Email, nama: u.Nama, role: u.Role, v: uv }), 21600);
   return { email: u.Email, nama: u.Nama, role: u.Role };
 }
 
@@ -172,19 +192,40 @@ function masukSave_(p, u) {
     const pm = PM[String(r.sku).trim()] || {};
     if (!(r.nama || pm.Nama) || !(r.unit || pm.Unit)) throw new Error('SKU ' + r.sku + ' Belum Terdaftar. Isi Nama Barang Dan Unit');
   });
+  const lg = !!p.langsung;  // true = Input Cepat (stok langsung masuk); false = Barang Masuk (menunggu konfirmasi admin)
   rows.forEach(r => {
     const sku = String(r.sku).trim(), q = N_(r.qty), pm = PM[sku] || {};
     const nama = r.nama || pm.Nama, unit = r.unit || pm.Unit;
-    prodUp_(sku, nama, unit);
     PM[sku] = { Nama: nama, Unit: unit };
-    stokAdd_(sku, nama, unit, q, r.zona || '', r.bin || '', r.exp || '');
-    ap_('Masuk', { ID: id_(), Tanggal: r.tanggal || today_(), Supplier: r.supplier || '', Driver: r.driver || '', SKU: sku, Nama: nama, Unit: unit, Qty: q, Exp: r.exp || '', Zona: r.zona || '', Bin: r.bin || '', Oleh: u.nama });
-    log_('IN', sku, nama, q, 'Masuk dari ' + (r.supplier || '-'), u);
+    if (lg) {
+      prodUp_(sku, nama, unit);
+      stokAdd_(sku, nama, unit, q, r.zona || '', r.bin || '', r.exp || '');
+      log_('IN', sku, nama, q, 'Masuk dari ' + (r.supplier || '-'), u);
+    }
+    ap_('Masuk', { ID: id_(), Tanggal: r.tanggal || today_(), Supplier: r.supplier || '', Driver: r.driver || '', SKU: sku, Nama: nama, Unit: unit, Qty: q, Exp: r.exp || '', Zona: r.zona || '', Bin: r.bin || '', Oleh: u.nama, Status: lg ? 'Diterima' : 'Menunggu', TerimaOleh: lg ? u.nama : '', TerimaWaktu: lg ? now_() : '' });
   });
   return rows.length;
 }
+function masukConfirm_(p, u) {
+  const ids = new Set(p.ids || []);
+  let n = 0;
+  rd_('Masuk').filter(x => ids.has(x.ID) && x.Status == 'Menunggu').forEach(x => {
+    const q = N_(x.Qty);
+    prodUp_(x.SKU, x.Nama, x.Unit);
+    stokAdd_(x.SKU, x.Nama, x.Unit, q, x.Zona || '', x.Bin || '', x.Exp || '');
+    log_('IN', x.SKU, x.Nama, q, 'Masuk dari ' + (x.Supplier || '-') + ' (Dikonfirmasi)', u);
+    up_('Masuk', x._r, { Status: 'Diterima', TerimaOleh: u.nama, TerimaWaktu: now_() });
+    n++;
+  });
+  if (!n) throw new Error('Tidak Ada Barang Menunggu Yang Dipilih');
+  return { n: n };
+}
+function masukDel_(p) {
+  const ids = new Set(p.ids || []);
+  rd_('Masuk').filter(x => ids.has(x.ID) && x.Status == 'Menunggu').sort((a, b) => b._r - a._r).forEach(x => del_('Masuk', x._r));
+}
 function masukList_() {
-  return rd_('Masuk').reverse().slice(0, 300).map(x => ({ tgl: x.Tanggal, sup: x.Supplier, drv: x.Driver, sku: String(x.SKU), nama: x.Nama, unit: x.Unit, qty: N_(x.Qty), exp: x.Exp, zona: x.Zona, bin: x.Bin, oleh: x.Oleh }));
+  return rd_('Masuk').reverse().slice(0, 500).map(x => ({ id: x.ID, tgl: x.Tanggal, sup: x.Supplier, drv: x.Driver, sku: String(x.SKU), nama: x.Nama, unit: x.Unit, qty: N_(x.Qty), exp: x.Exp, zona: x.Zona, bin: x.Bin, oleh: x.Oleh, st: x.Status || 'Diterima', to: x.TerimaOleh || '', tw: x.TerimaWaktu || '' }));
 }
 function stokList_() {
   const lim = fmt_(Date.now() + 30 * 864e5), a30 = fmt_(Date.now() - 30 * 864e5), a90 = fmt_(Date.now() - 90 * 864e5), td = today_();
@@ -200,12 +241,12 @@ function stokList_() {
   });
   const topK = Object.keys(o90).sort((a, b) => o90[b] - o90[a]).slice(0, 10), top = new Set(topK);
   const rows = st.map(x => {
-    const k = String(x.SKU), m = (P[k] || {}).m ?? 5, t = tot[k] || 0, q = N_(x.Qty), exp = String(x.Exp || ''), f = [];
+    const k = String(x.SKU), m = STOK_MIN_, t = tot[k] || 0, q = N_(x.Qty), exp = String(x.Exp || ''), f = [];
     if (top.has(k)) f.push('top');
-    if (t <= 0) f.push('habis'); else { if (t <= m) f.push('menipis'); if (!last[k] || last[k] < a30) f.push('jarang'); }
+    if (t <= 0) f.push('habis'); else { if (t < m) f.push('menipis'); if (!last[k] || last[k] < a30) f.push('jarang'); }
     if (exp && q > 0 && exp <= lim) f.push('exp');
     let s = 'Aman';
-    if (exp && exp < td) s = 'Expired'; else if (q <= 0) s = 'Habis'; else if (exp && exp <= lim) s = 'Mendekati Exp'; else if (t <= m) s = 'Menipis';
+    if (exp && exp < td) s = 'Expired'; else if (q <= 0) s = 'Habis'; else if (exp && exp <= lim) s = 'Mendekati Exp'; else if (t < m) s = 'Menipis';
     return { id: x.ID, sku: k, nama: x.Nama, unit: x.Unit, qty: q, zona: x.Zona, bin: x.Bin, exp: exp, min: m, st: s, f: f };
   });
   const ada = new Set(st.map(x => String(x.SKU)));
@@ -270,9 +311,13 @@ function pickSave_(p, u) {
   return L.length;
 }
 function pickDel_(p) {
-  rd_('PickItem').filter(x => x.PickID == p.id).sort((a, b) => b._r - a._r).forEach(x => del_('PickItem', x._r));
-  const r = rd_('Picking').find(x => x.ID == p.id);
-  if (r) del_('Picking', r._r);
+  const ids = new Set(p.ids || [p.id]);
+  rd_('PickItem').filter(x => ids.has(x.PickID)).sort((a, b) => b._r - a._r).forEach(x => del_('PickItem', x._r));
+  rd_('Picking').filter(x => ids.has(x.ID)).sort((a, b) => b._r - a._r).forEach(x => del_('Picking', x._r));
+}
+function pickItemDel_(p) {
+  const s = new Set(p.ids || []);
+  rd_('PickItem').filter(x => s.has(x.ID) && !x.CekStatus).sort((a, b) => b._r - a._r).forEach(x => del_('PickItem', x._r));
 }
 function pickQty_(p) {
   const it = rd_('PickItem').find(x => x.ID == p.id);
@@ -341,84 +386,149 @@ function chkFinish_(p) {
   up_('Picking', r._r, { Status: 'Selesai Dicek' });
 }
 
-/* ---------- Stok Opname ---------- */
-function opList_() {
-  const oc = {};
-  rd_('Opname').forEach(x => oc[String(x.StokID)] = x);
-  return rd_('Stok').map(x => {
-    const c = oc[String(x.ID)];
-    return { id: x.ID, sku: String(x.SKU), nama: x.Nama, unit: x.Unit, zona: x.Zona, bin: x.Bin, exp: x.Exp, sis: N_(x.Qty), akt: c ? N_(c.Aktual) : '', alasan: c ? c.Alasan : '', waktu: c ? c.Waktu : '', oleh: c ? c.Oleh : '', ver: !!(c && c.Status == 'Verified'), vo: c ? c.VerOleh : '', vw: c ? c.VerWaktu : '' };
-  });
+/* ---------- Stok Opname (Sesi / Batch) ---------- */
+const BKEY_ = (id, bid) => String(bid || '') + '|' + String(id);
+function bOpen_(bid) {
+  if (!bid) return;
+  const b = rd_('OpnameBatch').find(x => x.ID == bid);
+  if (!b) throw new Error('Sesi Opname Tidak Ditemukan');
+  if (b.Status == 'Ditutup') throw new Error('Sesi Opname Sudah Ditutup. Buka Kembali Untuk Mengubah');
 }
-function opUpsert_(ocs, id, q, alasan, u) {
-  const r = ocs.find(x => String(x.StokID) == String(id)), o = { StokID: id, Aktual: q, Alasan: alasan || '', Waktu: now_(), Oleh: u.nama, Status: '', VerOleh: '', VerWaktu: '' };
+function opList_() {
+  const stk = {};
+  rd_('Stok').forEach(x => stk[String(x.ID)] = x);
+  const man = {}, items = [];
+  const mk = (s, c, bid) => ({
+    k: BKEY_(s.ID, bid), id: s.ID, bid: bid || '', sku: String(s.SKU), nama: s.Nama, unit: s.Unit, zona: s.Zona, bin: s.Bin, exp: s.Exp, sis: N_(s.Qty),
+    akt: (c && c.Aktual !== '' && c.Aktual != null) ? N_(c.Aktual) : '', alasan: c ? c.Alasan : '', waktu: c ? c.Waktu : '', oleh: c ? c.Oleh : '',
+    ver: !!(c && c.Status == 'Verified'), adj: !!(c && c.Status == 'Adjusted'), vo: c ? c.VerOleh : '', vw: c ? c.VerWaktu : ''
+  });
+  rd_('Opname').forEach(c => {
+    if (!c.BatchID) man[String(c.StokID)] = c;
+    else { const s = stk[String(c.StokID)]; if (s) items.push(mk(s, c, c.BatchID)); }
+  });
+  Object.keys(stk).forEach(id => items.push(mk(stk[id], man[id], '')));
+  const batches = rd_('OpnameBatch').map(b => ({ id: b.ID, judul: b.Judul, jenis: b.Jenis, waktu: b.Waktu, oleh: b.Oleh, st: b.Status || 'Buka' })).reverse();
+  return { items: items, batches: batches };
+}
+function opUpsert_(ocs, id, bid, q, alasan, u) {
+  const r = ocs.find(x => String(x.StokID) == String(id) && String(x.BatchID || '') == String(bid || ''));
+  const o = { StokID: id, BatchID: bid || '', Aktual: q, Alasan: alasan || '', Waktu: now_(), Oleh: u.nama, Status: '', VerOleh: '', VerWaktu: '' };
   if (r) up_('Opname', r._r, o); else ap_('Opname', o);
 }
 function opSet_(p, u) {
+  bOpen_(p.bid);
   const s = rd_('Stok').find(x => x.ID == p.id);
   if (!s) throw new Error('Data Stok Tidak Ditemukan');
   if (p.qty === '' || p.qty == null || isNaN(parseFloat(p.qty)) || N_(p.qty) < 0) throw new Error('Isi Stok Aktual (Angka 0 Atau Lebih)');
   const q = N_(p.qty);
   if (q != N_(s.Qty) && !String(p.alasan || '').trim()) throw new Error('Alasan Selisih Wajib Diisi');
-  opUpsert_(rd_('Opname'), s.ID, q, p.alasan, u);
+  opUpsert_(rd_('Opname'), s.ID, p.bid, q, p.alasan, u);
 }
 function opClear_(p) {
-  const r = rd_('Opname').find(x => String(x.StokID) == String(p.id));
-  if (r) del_('Opname', r._r);
+  bOpen_(p.bid);
+  const r = rd_('Opname').find(x => String(x.StokID) == String(p.id) && String(x.BatchID || '') == String(p.bid || ''));
+  if (!r) return;
+  if (p.bid) up_('Opname', r._r, { Aktual: '', Alasan: '', Waktu: '', Oleh: '', Status: '', VerOleh: '', VerWaktu: '' });
+  else del_('Opname', r._r);
 }
 function opAdjust_(p, u) {
-  const ids = p.ids || [p.id], oc = {}, st = {};
-  rd_('Opname').forEach(x => oc[String(x.StokID)] = x);
+  const its = p.items || [], oc = {}, st = {}, bt = {};
+  rd_('Opname').forEach(x => oc[BKEY_(x.StokID, x.BatchID)] = x);
   rd_('Stok').forEach(x => st[String(x.ID)] = x);
-  ids.forEach(id => {
-    const c = oc[String(id)], s = st[String(id)];
-    if (c && s && N_(c.Aktual) != N_(s.Qty) && !String(c.Alasan || '').trim()) throw new Error('Alasan Selisih Wajib Diisi: ' + s.Nama);
+  rd_('OpnameBatch').forEach(x => bt[x.ID] = x);
+  its.forEach(i => { if (i.bid && bt[i.bid] && bt[i.bid].Status == 'Ditutup') throw new Error('Sesi "' + bt[i.bid].Judul + '" Sudah Ditutup'); });
+  const has = c => c && c.Aktual !== '' && c.Aktual != null;
+  its.forEach(i => {
+    const c = oc[BKEY_(i.id, i.bid)], s = st[String(i.id)];
+    if (has(c) && s && N_(c.Aktual) != N_(s.Qty) && !String(c.Alasan || '').trim()) throw new Error('Alasan Selisih Wajib Diisi: ' + s.Nama);
   });
   const del = []; let n = 0;
-  ids.forEach(id => {
-    const c = oc[String(id)], s = st[String(id)];
-    if (!c || !s) return;
+  its.forEach(i => {
+    const c = oc[BKEY_(i.id, i.bid)], s = st[String(i.id)];
+    if (!has(c) || !s) return;
     const lama = N_(s.Qty), baru = N_(c.Aktual), d = baru - lama;
     if (d === 0) return;
-    del.push(c._r);
-    up_('Stok', s._r, { Qty: baru });
-    ap_('OpnameLog', { ID: id_(), Waktu: now_(), Oleh: u.nama, SKU: s.SKU, Nama: s.Nama, Zona: s.Zona, Bin: s.Bin, QtyLama: lama, QtyBaru: baru, Selisih: d, Alasan: c.Alasan });
-    log_('ADJ', s.SKU, s.Nama, d, 'Opname: ' + c.Alasan, u);
+    const judul = i.bid && bt[i.bid] ? bt[i.bid].Judul : 'Manual';
+    up_('Stok', s._r, { Qty: baru }); s.Qty = baru;
+    ap_('OpnameLog', { ID: id_(), Waktu: now_(), Oleh: u.nama, SKU: s.SKU, Nama: s.Nama, Zona: s.Zona, Bin: s.Bin, QtyLama: lama, QtyBaru: baru, Selisih: d, Alasan: c.Alasan, Batch: judul });
+    log_('ADJ', s.SKU, s.Nama, d, 'Opname ' + judul + ': ' + c.Alasan, u);
+    if (i.bid) up_('Opname', c._r, { Status: 'Adjusted' }); else del.push(c._r);
     n++;
   });
   del.sort((a, b) => b - a).forEach(r => del_('Opname', r));
   return { n: n };
 }
 function opVerify_(p, u) {
-  const oc = {}, st = {};
-  rd_('Opname').forEach(x => oc[String(x.StokID)] = x);
+  const its = p.items || [], oc = {}, st = {}, bt = {};
+  rd_('Opname').forEach(x => oc[BKEY_(x.StokID, x.BatchID)] = x);
   rd_('Stok').forEach(x => st[String(x.ID)] = x);
+  rd_('OpnameBatch').forEach(x => bt[x.ID] = x);
+  its.forEach(i => { if (i.bid && bt[i.bid] && bt[i.bid].Status == 'Ditutup') throw new Error('Sesi "' + bt[i.bid].Judul + '" Sudah Ditutup'); });
   let n = 0;
-  (p.ids || []).forEach(id => {
-    const c = oc[String(id)], s = st[String(id)];
-    if (!c || !s || N_(c.Aktual) != N_(s.Qty)) return;
+  its.forEach(i => {
+    const c = oc[BKEY_(i.id, i.bid)], s = st[String(i.id)];
+    if (!c || !s || c.Aktual === '' || c.Aktual == null || N_(c.Aktual) != N_(s.Qty)) return;
     up_('Opname', c._r, { Status: 'Verified', VerOleh: u.nama, VerWaktu: now_() });
-    ap_('OpnameLog', { ID: id_(), Waktu: c.Waktu || now_(), Oleh: c.Oleh || u.nama, SKU: s.SKU, Nama: s.Nama, Zona: s.Zona, Bin: s.Bin, QtyLama: N_(s.Qty), QtyBaru: N_(c.Aktual), Selisih: 0, Alasan: 'Klop (Diverifikasi ' + u.nama + ')' });
+    ap_('OpnameLog', { ID: id_(), Waktu: c.Waktu || now_(), Oleh: c.Oleh || u.nama, SKU: s.SKU, Nama: s.Nama, Zona: s.Zona, Bin: s.Bin, QtyLama: N_(s.Qty), QtyBaru: N_(c.Aktual), Selisih: 0, Alasan: 'Klop (Diverifikasi ' + u.nama + ')', Batch: i.bid && bt[i.bid] ? bt[i.bid].Judul : 'Manual' });
     n++;
   });
   return { n: n };
 }
 function opImport_(p, u) {
-  const st = rd_('Stok'), ocs = rd_('Opname'), gagal = [], done = {};
+  const judul = String(p.judul || '').trim();
+  if (!judul) throw new Error('Judul Stok Opname Wajib Diisi');
+  const st = rd_('Stok'), gagal = [], ok = [], seen = {};
   const S = v => String(v == null ? '' : v).trim().toLowerCase();
-  let n = 0;
   (p.rows || []).forEach((r, i) => {
     const b = 'Baris ' + (i + 2) + ' (' + r.sku + '): ';
     const m = st.filter(x => S(x.SKU) == S(r.sku) && (!S(r.zona) || S(x.Zona) == S(r.zona)) && (!S(r.bin) || S(x.Bin) == S(r.bin)) && (!S(r.exp) || S(x.Exp) == S(r.exp)));
     if (!m.length) { gagal.push(b + 'SKU/Lokasi Tidak Ditemukan Di Stok'); return; }
     if (m.length > 1) { gagal.push(b + 'Ada Beberapa Lokasi/Batch. Isi Zona, Lokasi Bin, Dan Expired Date'); return; }
-    if (isNaN(parseFloat(r.qty)) || N_(r.qty) < 0) { gagal.push(b + 'Stok Aktual Tidak Valid'); return; }
-    const s = m[0], q = N_(r.qty);
-    if (done[s.ID]) { gagal.push(b + 'Baris Ganda Untuk Barang Yang Sama'); return; }
-    if (q != N_(s.Qty) && !S(r.alasan)) { gagal.push(b + 'Alasan Selisih Kosong'); return; }
-    opUpsert_(ocs, s.ID, q, r.alasan, u); done[s.ID] = 1; n++;
+    const s = m[0], hasQ = !(r.qty === '' || r.qty == null);
+    if (hasQ && (isNaN(parseFloat(r.qty)) || N_(r.qty) < 0)) { gagal.push(b + 'Stok Aktual Tidak Valid'); return; }
+    if (seen[s.ID]) { gagal.push(b + 'Baris Ganda Untuk Barang Yang Sama'); return; }
+    if (hasQ && N_(r.qty) != N_(s.Qty) && !S(r.alasan)) { gagal.push(b + 'Alasan Selisih Kosong'); return; }
+    seen[s.ID] = 1; ok.push({ s: s, hasQ: hasQ, q: N_(r.qty), alasan: r.alasan });
   });
-  return { n: n, gagal: gagal };
+  if (!ok.length) return { n: 0, gagal: gagal, batchId: '' };
+  const bid = id_(), final = judul + ' \u2014 ' + Utilities.formatDate(new Date(), TZ_, 'dd/MM/yyyy HH:mm');
+  ap_('OpnameBatch', { ID: bid, Judul: final, Jenis: p.jenis || 'Lainnya', Waktu: now_(), Oleh: u.nama, Status: 'Buka' });
+  apMany_('Opname', ok.map(o => ({ StokID: o.s.ID, BatchID: bid, Aktual: o.hasQ ? o.q : '', Alasan: o.alasan || '', Waktu: o.hasQ ? now_() : '', Oleh: o.hasQ ? u.nama : '', Status: '', VerOleh: '', VerWaktu: '' })));
+  return { n: ok.length, gagal: gagal, batchId: bid };
+}
+function opFill_(p, u) {
+  const bid = p.bid || '';
+  bOpen_(bid);
+  const stk = rd_('Stok'), ocs = rd_('Opname'), S = v => String(v == null ? '' : v).trim().toLowerCase();
+  let pool = stk;
+  if (bid) { const ids = new Set(ocs.filter(x => x.BatchID == bid).map(x => String(x.StokID))); pool = stk.filter(x => ids.has(String(x.ID))); }
+  const gagal = [], seen = {};
+  let n = 0, skip = 0;
+  (p.rows || []).forEach((r, i) => {
+    const b = 'Baris ' + (i + 2) + ' (' + r.sku + '): ', rb = S(r.batch);
+    if (rb && rb != 'manual' && rb != S(bid)) { gagal.push(b + 'Batch ID Tidak Sama Dengan Sesi Ini'); return; }
+    if (r.qty === '' || r.qty == null) { skip++; return; }
+    if (isNaN(parseFloat(r.qty)) || N_(r.qty) < 0) { gagal.push(b + 'Qty Aktual Tidak Valid'); return; }
+    const m = pool.filter(x => S(x.SKU) == S(r.sku) && (!S(r.zona) || S(x.Zona) == S(r.zona)) && (!S(r.bin) || S(x.Bin) == S(r.bin)) && (!S(r.exp) || S(x.Exp) == S(r.exp)));
+    if (!m.length) { gagal.push(b + 'Tidak Ditemukan Di Sesi Ini'); return; }
+    if (m.length > 1) { gagal.push(b + 'Ada Beberapa Lokasi/Batch. Isi Zona, Lokasi Bin, Dan Expired Date'); return; }
+    const s = m[0], q = N_(r.qty);
+    if (seen[s.ID]) { gagal.push(b + 'Baris Ganda Untuk Barang Yang Sama'); return; }
+    if (q != N_(s.Qty) && !S(r.alasan)) { gagal.push(b + 'Catatan Wajib Diisi Karena Ada Selisih'); return; }
+    opUpsert_(ocs, s.ID, bid, q, r.alasan, u); seen[s.ID] = 1; n++;
+  });
+  return { n: n, skip: skip, gagal: gagal };
+}
+function opBatchSet_(p) {
+  const b = rd_('OpnameBatch').find(x => x.ID == p.id);
+  if (!b) throw new Error('Sesi Opname Tidak Ditemukan');
+  up_('OpnameBatch', b._r, { Status: p.status == 'Ditutup' ? 'Ditutup' : 'Buka' });
+}
+function opBatchDel_(p) {
+  rd_('Opname').filter(x => x.BatchID == p.id).sort((a, b) => b._r - a._r).forEach(x => del_('Opname', x._r));
+  const b = rd_('OpnameBatch').find(x => x.ID == p.id);
+  if (b) del_('OpnameBatch', b._r);
 }
 
 /* ---------- Scrap ---------- */
@@ -470,19 +580,21 @@ function userSet_(p, u) {
   const o = {};
   if (p.role) o.Role = p.role; if (p.status) o.Status = p.status;
   up_('Users', r._r, o);
+  bumpUv_();
 }
 function userDel_(p, u) {
   if (p.email == u.email) throw new Error('Tidak Dapat Menghapus Akun Sendiri');
   const r = rd_('Users').find(x => x.Email == p.email);
   if (r) del_('Users', r._r);
+  bumpUv_();
 }
 
 /* ---------- Daftar Aksi: [fungsi, hak akses ('a' = admin, '*' = semua), menulis data] ---------- */
 const ACT_ = {
   me: [(p, u) => u, '*'], produk: [produk_, '*'],
-  masukSave: [masukSave_, 'a', 1], masukList: [masukList_, 'a'],
-  pickList: [pickList_, '*'], pickSave: [pickSave_, 'a', 1], pickDel: [pickDel_, 'a', 1],
-  pickQty: [pickQty_, '*', 1], opList: [opList_, '*'], opSet: [opSet_, '*', 1], opClear: [opClear_, '*', 1], opAdjust: [opAdjust_, '*', 1], opImport: [opImport_, 'a', 1], opVerify: [opVerify_, '*', 1], pickOk: [pickOk_, '*', 1], chkBatch: [chkBatch_, '*', 1], pickFinish: [pickFinish_, '*', 1],
+  masukSave: [masukSave_, 'a', 1], masukList: [masukList_, 'a'], masukConfirm: [masukConfirm_, 'a', 1], masukDel: [masukDel_, 'a', 1],
+  pickList: [pickList_, '*'], pickSave: [pickSave_, 'a', 1], pickDel: [pickDel_, 'a', 1], pickItemDel: [pickItemDel_, 'a', 1],
+  pickQty: [pickQty_, '*', 1], opList: [opList_, '*'], opSet: [opSet_, '*', 1], opClear: [opClear_, '*', 1], opAdjust: [opAdjust_, '*', 1], opImport: [opImport_, 'a', 1], opVerify: [opVerify_, '*', 1], opBatchSet: [opBatchSet_, 'a', 1], opFill: [opFill_, 'a', 1], opBatchDel: [opBatchDel_, 'a', 1], pickOk: [pickOk_, '*', 1], chkBatch: [chkBatch_, '*', 1], pickFinish: [pickFinish_, '*', 1],
   chkList: [chkList_, '*'], chkItem: [chkItem_, '*', 1], chkFinish: [chkFinish_, '*', 1],
   stokList: [stokList_, 'a'], stokHist: [stokHist_, 'a'], stokUpdate: [stokUpdate_, 'a', 1], stokDel: [stokDel_, 'a', 1],
   scrapList: [scrapList_, 'a'], scrapAdd: [scrapAdd_, 'a', 1], scrapStatus: [scrapStatus_, 'a', 1], scrapEmail: [scrapEmail_, 'a'],
