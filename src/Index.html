@@ -2,6 +2,7 @@
 <html lang="id"><head><base target="_top"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>YIMS - Yotta Inventory Management System</title>
+<script>window.CONF=<?!= conf ?>;</script>
 <?!= include('Style'); ?></head><body>
 <div id="tp"></div><div id="ld"><div class="spn"></div></div><div id="toasts"></div>
 
@@ -14,7 +15,7 @@
 <aside><div class="brand"><img class="lg" alt="Logo Yotta">
 <div><b>YIMS</b><small>Yotta Inventory<br>Management System</small></div></div>
 <div class="navs" id="nav"></div>
-<div class="usr"><div id="who"></div><button class="btn g w" onclick="logout()">🚪 Keluar</button></div></aside>
+<div class="usr"><div id="who"></div><div id="mav" onclick="drawer()"></div><button class="btn g w" onclick="logout()">🚪 Keluar</button></div></aside>
 <main id="main"></main><nav class="bnav" id="bnav"></nav></div>
 
 <?!= include('Script'); ?></body></html>
